@@ -1,9 +1,27 @@
 from deepagents import create_deep_agent
 from deepagents.backends import FilesystemBackend
+from langchain_anthropic import ChatAnthropic
 from langgraph.checkpoint.memory import MemorySaver
 
 from agents.extractor import analyze_document
 from agents.fact_checker import verify_claims
+from agents.mck_auth import ANTHROPIC_BASE_URL, CLAUDE_MODEL, get_bearer_token
+
+
+def _build_claude(max_tokens: int) -> ChatAnthropic:
+    """Build a Claude client pointed at the MuleSoft Anthropic proxy with a
+    fresh Bearer token. Used by both the orchestrator and the fact-checker
+    subagent so that deepagents does not bypass the corporate gateway via
+    init_chat_model.
+    """
+    token = get_bearer_token()
+    return ChatAnthropic(
+        model=CLAUDE_MODEL,
+        max_tokens=max_tokens,
+        base_url=ANTHROPIC_BASE_URL,
+        api_key="unused-bearer-auth",
+        default_headers={"Authorization": f"Bearer {token}"},
+    )
 
 SYSTEM_PROMPT = """You are a document analysis assistant. Follow this two-step workflow:
 
@@ -31,13 +49,13 @@ def create_orchestrator():
         "name": "fact-checker",
         "description": "Verifies each claim in a summary against the original source document passages",
         "system_prompt": FACT_CHECKER_PROMPT,
-        "model": "claude-haiku-4-5-20251001",
+        "model": _build_claude(max_tokens=3000),
         "tools": [verify_claims],
     }
 
     return create_deep_agent(
         name="document-rag-orchestrator",
-        model="claude-sonnet-4-6",
+        model=_build_claude(max_tokens=4000),
         system_prompt=SYSTEM_PROMPT,
         tools=[analyze_document],
         subagents=[fact_checker_subagent],

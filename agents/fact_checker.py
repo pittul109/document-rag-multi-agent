@@ -3,8 +3,7 @@ from langchain.tools import tool
 from langchain_anthropic import ChatAnthropic
 
 from agents.extractor import _MAX_CONTEXT_CHARS, _deduplicate, _get_vectorstore
-
-_model: ChatAnthropic | None = None
+from agents.mck_auth import ANTHROPIC_BASE_URL, CLAUDE_MODEL, get_bearer_token
 
 VERIFY_PROMPT = """You are a fact-checking assistant. Your job is to verify whether each claim
 in the summary is supported by the provided source passages.
@@ -32,10 +31,15 @@ Repeat for every claim. End with a one-line overall confidence rating:
 
 
 def _get_model() -> ChatAnthropic:
-    global _model
-    if _model is None:
-        _model = ChatAnthropic(model="claude-haiku-4-5-20251001", max_tokens=3000)
-    return _model
+    """Claude via the MuleSoft Anthropic proxy. See `agents.extractor._get_model`."""
+    token = get_bearer_token()
+    return ChatAnthropic(
+        model=CLAUDE_MODEL,
+        max_tokens=3000,
+        base_url=ANTHROPIC_BASE_URL,
+        api_key="unused-bearer-auth",
+        default_headers={"Authorization": f"Bearer {token}"},
+    )
 
 
 @tool

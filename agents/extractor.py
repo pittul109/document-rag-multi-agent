@@ -6,8 +6,18 @@ from langchain_anthropic import ChatAnthropic
 from langchain_chroma import Chroma
 from langchain_community.document_loaders import DirectoryLoader, PyPDFLoader, TextLoader
 from langchain_core.documents import Document
-from langchain_openai import OpenAIEmbeddings
+from langchain_openai import AzureOpenAIEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+from agents.mck_auth import (
+    ANTHROPIC_BASE_URL,
+    AZURE_API_VERSION,
+    AZURE_BASE_URL,
+    CHAT_DEPLOYMENT,
+    CLAUDE_MODEL,
+    EMBEDDING_DEPLOYMENT,
+    get_bearer_token,
+)
 
 # Truncate context sent to the LLM so trace payloads stay under LangSmith's 20MB limit.
 # At ~4 chars/token this is ~4k tokens of context, enough for a thorough summary.
@@ -16,9 +26,8 @@ _MAX_CONTEXT_CHARS = 16_000
 CHROMA_DIR = "./chroma_db"
 _INDEXED_SOURCES_FILE = Path(CHROMA_DIR) / "indexed_sources.txt"
 
-_embeddings: OpenAIEmbeddings | None = None
+_embeddings: AzureOpenAIEmbeddings | None = None
 _vectorstore: Chroma | None = None
-_model: ChatAnthropic | None = None
 _indexed_sources: set[str] | None = None  # loaded lazily from disk
 
 SUMMARY_PROMPTS = {
@@ -39,10 +48,20 @@ SUMMARY_PROMPTS = {
 }
 
 
-def _get_embeddings() -> OpenAIEmbeddings:
+def _get_embeddings() -> AzureOpenAIEmbeddings:
+    """Azure OpenAI embeddings via the MuleSoft proxy, authed with a Bearer token
+    from Okta. The token provider is invoked by the SDK on each request and uses
+    the cached token until near expiry.
+    """
     global _embeddings
     if _embeddings is None:
-        _embeddings = OpenAIEmbeddings(model="text-embedding-3-small")
+        _embeddings = AzureOpenAIEmbeddings(
+            azure_endpoint=AZURE_BASE_URL,
+            azure_deployment=EMBEDDING_DEPLOYMENT,
+            api_version=AZURE_API_VERSION,
+            azure_ad_token_provider=get_bearer_token,
+            default_headers={"User-Agent": "mck-rag-streamlit/1.0"},
+        )
     return _embeddings
 
 
@@ -58,10 +77,20 @@ def _get_vectorstore() -> Chroma:
 
 
 def _get_model() -> ChatAnthropic:
-    global _model
-    if _model is None:
-        _model = ChatAnthropic(model="claude-haiku-4-5-20251001", max_tokens=2048)
-    return _model
+    """Claude via the MuleSoft Anthropic proxy with Bearer auth.
+
+    A fresh `ChatAnthropic` is built per call so the current (cached) bearer
+    token is injected via `default_headers`. The `api_key` value is unused by
+    the gateway but required by the SDK constructor.
+    """
+    token = get_bearer_token()
+    return ChatAnthropic(
+        model=CLAUDE_MODEL,
+        max_tokens=2048,
+        base_url=ANTHROPIC_BASE_URL,
+        api_key="unused-bearer-auth",
+        default_headers={"Authorization": f"Bearer {token}"},
+    )
 
 
 def _get_indexed_sources() -> set[str]:
