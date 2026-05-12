@@ -1,0 +1,14 @@
+[theme]
+# McKesson brand-inspired palette
+primaryColor = "#007DBA"           # McKesson blue
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F6F9"
+textColor = "#1B2A3A"
+font = "sans serif"
+
+[server]
+maxUploadSize = 50
+headless = true
+
+[browser]
+gatherUsageStats = false
