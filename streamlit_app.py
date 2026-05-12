@@ -12,6 +12,7 @@ Required environment (see .env):
 
 from __future__ import annotations
 
+import base64
 import os
 import tempfile
 import uuid
@@ -25,6 +26,15 @@ load_dotenv(Path(__file__).parent / ".env")
 import streamlit as st
 
 from agents.chat import analyze_with_agents, answer_question, index_document
+
+
+def get_image_base64(image_path):
+    """Convert image to base64 string for embedding in HTML"""
+    try:
+        with open(image_path, "rb") as image_file:
+            return base64.b64encode(image_file.read()).decode()
+    except Exception:
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -52,28 +62,24 @@ _CUSTOM_CSS = f"""
 
     /* Header band */
     .mck-header {{
-        background: linear-gradient(90deg, {_MCK_NAVY} 0%, {_MCK_BLUE} 100%);
-        padding: 1.25rem 1.75rem;
-        border-radius: 10px;
-        color: white;
-        margin-bottom: 1.5rem;
         display: flex;
         align-items: center;
-        gap: 1rem;
-        box-shadow: 0 4px 14px rgba(0, 47, 108, 0.18);
+        gap: 1.5rem;
+        background: {_MCK_BLUE};
+        color: white;
+        padding: 1.5rem 2rem;
+        border-radius: 8px;
+        margin-bottom: 2rem;
     }}
     .mck-logo {{
+        width: 120px;
+        height: auto;
+        border-radius: 4px;
         background: white;
-        color: {_MCK_NAVY};
-        font-weight: 800;
-        font-size: 1.4rem;
-        letter-spacing: 0.3px;
-        padding: 0.45rem 0.9rem;
-        border-radius: 6px;
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        padding: 0.5rem;
     }}
     .mck-title {{
-        font-size: 1.35rem;
+        font-size: 1.8rem;
         font-weight: 600;
         margin: 0;
     }}
@@ -132,7 +138,6 @@ st.markdown(_CUSTOM_CSS, unsafe_allow_html=True)
 st.markdown(
     f"""
     <div class="mck-header">
-        <div class="mck-logo">McKESSON</div>
         <div>
             <p class="mck-title">Document Assistant</p>
             <p class="mck-sub">Upload a document and ask questions — answers are grounded in your file.</p>
@@ -166,6 +171,14 @@ if "summary_type" not in st.session_state:
 # ---------------------------------------------------------------------------
 
 with st.sidebar:
+    # Add McKesson logo at the top of sidebar
+    logo_base64 = get_image_base64("mc_logo.png")
+    if logo_base64:
+        st.markdown(
+            f'<div style="text-align: center; margin-bottom: 20px;"><img src="data:image/png;base64,{logo_base64}" alt="McKesson Logo" style="width: 120px; height: auto; border-radius: 4px;"></div>',
+            unsafe_allow_html=True,
+        )
+    
     st.markdown("## Document")
     uploaded = st.file_uploader(
         "Upload a PDF, TXT, or Markdown file",
@@ -207,24 +220,52 @@ with st.sidebar:
         st.caption("No files indexed yet.")
 
     st.markdown("---")
-    st.markdown("### Mode")
-    st.session_state.mode = st.radio(
-        "Pipeline",
-        options=[
-            "Multi-agent (orchestrator + fact-checker)",
-            "Quick Q&A (single-shot RAG)",
-        ],
+    st.markdown("### Analysis Mode")
+    
+    # Mode selection with clearer descriptions
+    mode_options = [
+        ("Document Analysis (AI + Fact-Checker)", "Multi-agent (orchestrator + fact-checker)"),
+        ("Quick Q&A (Direct Answers)", "Quick Q&A (single-shot RAG)")
+    ]
+    
+    selected_display = st.radio(
+        "",
+        options=[option[0] for option in mode_options],
         index=0 if st.session_state.mode.startswith("Multi") else 1,
         label_visibility="collapsed",
     )
+    
+    # Map display selection back to internal mode value
+    for display, value in mode_options:
+        if selected_display == display:
+            st.session_state.mode = value
+            break
+    
+    # Show description for selected mode
     if st.session_state.mode.startswith("Multi"):
+        st.caption("📊 Generate comprehensive document summaries with fact verification")
+    else:
+        st.caption("❓ Get direct answers to specific questions with sources")
+    
+    # Show summary type options only for document analysis mode
+    if st.session_state.mode.startswith("Multi"):
+        st.markdown("**Summary Type:**")
         st.session_state.summary_type = st.selectbox(
-            "Summary style",
+            "",
             options=["executive", "detailed", "bullet"],
             index=["executive", "detailed", "bullet"].index(
                 st.session_state.summary_type
             ),
+            label_visibility="collapsed",
+            format_func=lambda x: {
+                "executive": "📝 Executive Summary (3-5 sentences)",
+                "detailed": "📋 Detailed Analysis (structured sections)", 
+                "bullet": "🔸 Bullet Points (key facts & findings)"
+            }[x]
         )
+        st.caption("💡 Your question guides what to focus on in the summary")
+    else:
+        st.caption("💡 Ask specific questions and get direct answers with sources")
 
     st.markdown("---")
     st.markdown("### Tracing")
@@ -255,47 +296,68 @@ for msg in st.session_state.messages:
             st.markdown(pills, unsafe_allow_html=True)
 
 
-prompt = st.chat_input("Ask a question about the uploaded document...")
-if prompt:
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    with st.chat_message("user"):
-        st.markdown(prompt)
+# Adaptive interface based on mode
+if st.session_state.mode.startswith("Multi"):
+    # Document Analysis Mode - Show button instead of chat input
+    st.markdown("---")
+    st.markdown("### 📊 Document Analysis")
+    
+    if not st.session_state.indexed_paths:
+        st.warning("📄 Please upload a document first to begin analysis.")
+    else:
+        if st.button("🔍 Analyze Document", type="primary", use_container_width=True):
+            # Create a user message for the analysis
+            analysis_prompt = f"Generate a {st.session_state.summary_type} analysis of the document"
+            st.session_state.messages.append({"role": "user", "content": analysis_prompt})
+            with st.chat_message("user"):
+                st.markdown(f"📊 Analyze document ({st.session_state.summary_type} summary)")
+            
+            with st.chat_message("assistant", avatar="🩺"):
+                try:
+                    # Use the most recently uploaded document for analysis.
+                    doc_path = st.session_state.indexed_paths[-1]
+                    with st.status(
+                        "Running document analysis...", expanded=True
+                    ) as status:
+                        st.write("**1.** Orchestrator analyzing document")
+                        st.write(
+                            f"**2.** Generating {st.session_state.summary_type} summary"
+                        )
+                        st.write("**3.** Fact-checking the analysis")
+                        result = analyze_with_agents(
+                            document_path=doc_path,
+                            query="comprehensive document analysis",
+                            summary_type=st.session_state.summary_type,
+                            thread_id=st.session_state.session_id,
+                        )
+                        status.update(
+                            label="Document analysis complete", state="complete"
+                    )
+                    st.markdown(result["answer"])
+                    st.session_state.messages.append(
+                        {
+                            "role": "assistant",
+                            "content": result["answer"],
+                            "sources": [],
+                        }
+                    )
+                except Exception as e:
+                    err = f"Sorry — something went wrong: `{type(e).__name__}: {e}`"
+                    st.error(err)
+                    st.session_state.messages.append(
+                        {"role": "assistant", "content": err, "sources": []}
+                    )
 
-    with st.chat_message("assistant", avatar="🩺"):
-        try:
-            if st.session_state.mode.startswith("Multi"):
-                if not st.session_state.indexed_paths:
-                    raise RuntimeError(
-                        "Upload a document first — the orchestrator needs a file to analyze."
-                    )
-                # Use the most recently uploaded document for analysis.
-                doc_path = st.session_state.indexed_paths[-1]
-                with st.status(
-                    "Running multi-agent pipeline...", expanded=True
-                ) as status:
-                    st.write("**1.** Orchestrator received the question")
-                    st.write(
-                        "**2.** Calling `analyze_document` (extract + summarize)"
-                    )
-                    st.write("**3.** Delegating to `fact-checker` subagent")
-                    result = analyze_with_agents(
-                        document_path=doc_path,
-                        query=prompt,
-                        summary_type=st.session_state.summary_type,
-                        thread_id=st.session_state.session_id,
-                    )
-                    status.update(
-                        label="Multi-agent pipeline complete", state="complete"
-                    )
-                st.markdown(result["answer"])
-                st.session_state.messages.append(
-                    {
-                        "role": "assistant",
-                        "content": result["answer"],
-                        "sources": [],
-                    }
-                )
-            else:
+else:
+    # Quick Q&A Mode - Traditional chat interface
+    prompt = st.chat_input("Ask a question about the uploaded document...")
+    if prompt:
+        st.session_state.messages.append({"role": "user", "content": prompt})
+        with st.chat_message("user"):
+            st.markdown(prompt)
+
+        with st.chat_message("assistant", avatar="🩺"):
+            try:
                 with st.spinner("Thinking..."):
                     result = answer_question(prompt)
                 st.markdown(result["answer"])
@@ -312,9 +374,9 @@ if prompt:
                         "sources": result["sources"],
                     }
                 )
-        except Exception as e:
-            err = f"Sorry — something went wrong: `{type(e).__name__}: {e}`"
-            st.error(err)
-            st.session_state.messages.append(
-                {"role": "assistant", "content": err, "sources": []}
-            )
+            except Exception as e:
+                err = f"Sorry — something went wrong: `{type(e).__name__}: {e}`"
+                st.error(err)
+                st.session_state.messages.append(
+                    {"role": "assistant", "content": err, "sources": []}
+                )
