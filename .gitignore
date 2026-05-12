@@ -1,5 +1,8 @@
 .env
 
+# macOS
+.DS_Store
+
 # Downloaded test documents
 docs/
 
